@@ -25,6 +25,17 @@ Each part's address is `https://raw.githubusercontent.com/braaten-stack/tryggsys
 
 A gateway runs one tier, with every one of its parts. Running two tiers on one gateway would count the same domains twice.
 
+## Recommended add-ons
+
+NSFW and Gambling are built for each tier, with every entry that tier already blocks removed, so they take as little room as possible. Hagezi's own files are now over UniFi's 100,000-line limit, so they can't be loaded directly. Each add-on comes in 2 parts, and a gateway adding it takes both.
+
+| Add-on | Built from | Files |
+|---|---|---|
+| NSFW | Hagezi NSFW | `<tier>-nsfw-1.txt` and `<tier>-nsfw-2.txt` |
+| Gambling | Hagezi Gambling Medium | `<tier>-gambling-1.txt` and `<tier>-gambling-2.txt` |
+
+**Use an add-on only with the tier it was built for.** With another tier, the entries removed as already blocked wouldn't be blocked at all.
+
 ## IPv6
 
 | List | File | Type | Used |
@@ -45,8 +56,6 @@ These go alongside the tier. Each address is `https://raw.githubusercontent.com/
 |---|---|---|---|
 | Threat Intelligence Feeds, IPv4 | `ips/tif.txt` | IP | Every site |
 | Encrypted DNS Bypass, IPv4 | `ips/doh.txt` | IP | Every site |
-| NSFW | `wildcard/nsfw.txt` | Domain | Recommended |
-| Gambling, Medium | `wildcard/gambling.medium.txt` | Domain | Recommended |
 | Social Networks | `wildcard/social.txt` | Domain | When a client asks |
 | URL Shortener | `wildcard/urlshortener.txt` | Domain | When a client asks |
 | Encrypted DNS/VPN/Tor/Proxy Bypass | `wildcard/doh-vpn-proxy-bypass.txt` | Domain | When a client asks |
@@ -68,23 +77,25 @@ Gateways load DROP straight from Spamhaus. Its terms don't give permission to re
 [`manifest.json`](https://raw.githubusercontent.com/braaten-stack/tryggsystems-blocklists/lists/manifest.json) on the `lists` branch shows, for every tier:
 - its entry count,
 - its count with the IP lists added (TIF IPv4, Spamhaus DROP, Encrypted DNS Bypass IPv4 and IPv6),
-- the room left under UniFi's limit.
+- the room left under UniFi's limit;
+- each add-on's entry count for that tier;
+- its count with the IP lists and both add-ons, and the room left after them.
 
-It also shows the current size of each recommended list. Check the room left before adding any list from Hagezi to a gateway.
+Check the room left before adding any list to a gateway. With both add-ons, only the "with TLDs" tiers currently fit, and the run shows a warning if one of those stops fitting.
 
 ## How it works
 
-- [`build.py`](build.py) downloads the Hagezi lists, checks them, merges each tier, and splits it into parts.
+- [`build.py`](build.py) downloads the Hagezi lists, checks them, merges each tier, builds its add-ons, and splits each into parts.
 - A scheduled job ([`.github/workflows/build.yml`](.github/workflows/build.yml)) runs the build every six hours. It publishes the parts and the manifest to the [`lists`](https://github.com/braaten-stack/tryggsystems-blocklists/tree/lists) branch. That branch holds only the latest build, so the repository doesn't grow with every run.
 - **A tier's number of parts never changes on its own.** A gateway set up with every part keeps receiving the whole tier.
 - **Nothing wrong is published.** The whole build stops, and the last good build stays published, when:
   - a download doesn't match the entry count in Hagezi's own header;
   - the IPv6 encrypted DNS list falls below 200 addresses, or shrinks by more than half.
-- **A tier that fails its checks keeps its last good version,** and the other tiers still update. The manifest marks it with `kept_from` and `kept_because`, and GitHub reports the run as failed. A tier fails when:
+- **A tier or add-on that fails its checks keeps its last good version,** and the rest still update. The manifest marks it with `kept_from` and `kept_because`, and GitHub reports the run as failed. A kept tier keeps its add-ons too. A tier or add-on fails when:
   - it shrinks by more than half since the last build;
   - it outgrows its parts, which means raising its part count in `build.py` and adding the new part on every gateway using it;
-  - it plus the IP lists passes 450,000 entries.
-- When a tier (other than Strict) plus NSFW and Gambling Medium would pass UniFi's limit, the run shows a warning.
+  - for a tier, it plus the IP lists passes 450,000 entries.
+- When a "with TLDs" tier plus the IP lists and both add-ons would pass UniFi's limit, the run shows a warning.
 
 ## License
 
