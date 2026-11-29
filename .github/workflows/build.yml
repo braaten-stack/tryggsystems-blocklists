@@ -37,3 +37,10 @@ jobs:
           git add -A
           git commit -q -m "Lists built $(date -u '+%Y-%m-%d %H:%M UTC')"
           git push -q -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" lists
+
+      - name: Report any tier kept from an earlier build
+        run: |
+          if [ -s kept-tiers.txt ]; then
+            cat kept-tiers.txt
+            exit 1
+          fi

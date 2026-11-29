@@ -10,7 +10,9 @@ redundant, and blocking a whole TLD makes every domain under it redundant),
 and the result is split into a fixed number of parts.
 
 A tier's number of parts never changes on its own, so a gateway set up with
-every part keeps getting the whole tier. If anything looks wrong, the build
+every part keeps getting the whole tier. If a tier fails its checks, its last
+good version is published again and the other tiers still update; the run is
+then reported as failed. If a source list or an IP list looks wrong, the build
 stops and the previously published lists stay in place.
 """
 
@@ -38,7 +40,6 @@ DOMAIN_SOURCES = {
     "normal": "wildcard/multi.txt",
     "pro-plus": "wildcard/pro.plus.txt",
     "tif-mini": "wildcard/tif.mini.txt",
-    "tif-medium": "wildcard/tif.medium.txt",
     "dyndns": "wildcard/dyndns.txt",
     "doh": "wildcard/doh.txt",
     "spam-tlds": "wildcard/spam-tlds.txt",
@@ -72,7 +73,7 @@ TIERS = [
     ("low-power-tlds", ["light", "tif-mini", "dyndns", "doh", "spam-tlds"], 3),
     ("standard", ["normal", "tif-mini", "dyndns", "doh"], 4),
     ("standard-tlds", ["normal", "tif-mini", "dyndns", "doh", "spam-tlds"], 3),
-    ("strict", ["pro-plus", "tif-medium", "dyndns", "doh", "spam-tlds", "hoster"], 4),
+    ("strict", ["pro-plus", "tif-mini", "dyndns", "doh", "spam-tlds", "hoster"], 4),
 ]
 
 
@@ -214,27 +215,44 @@ def count_spamhaus_drop(previous, warnings):
         return fallback
 
 
-def previous_counts():
+def previous_manifest():
     try:
-        manifest = json.loads(fetch(PUBLISHED_BASE + "manifest.json", attempts=1))
-        counts = {name: info["entries"] for name, info in manifest["tiers"].items()}
-        for name, info in manifest.get("ip_lists", {}).items():
-            counts[name] = info["entries"]
-        for name, info in manifest.get("ipv6_lists", {}).items():
-            counts[name] = info["entries"]
-        return counts
+        return json.loads(fetch(PUBLISHED_BASE + "manifest.json", attempts=1))
     except Exception:  # noqa: BLE001 - first build of this layout
         return {}
+
+
+def previous_counts(manifest):
+    counts = {name: info["entries"] for name, info in manifest.get("tiers", {}).items()}
+    for name, info in manifest.get("ip_lists", {}).items():
+        counts[name] = info["entries"]
+    for name, info in manifest.get("ipv6_lists", {}).items():
+        counts[name] = info["entries"]
+    return counts
+
+
+def keep_previous_tier(tier, earlier, outputs):
+    """Republish a tier's last good parts. Returns its earlier manifest entry, or None."""
+    entry = earlier.get("tiers", {}).get(tier)
+    if not entry:
+        return None
+    try:
+        for part in entry["parts"]:
+            outputs[part["file"]] = fetch(PUBLISHED_BASE + part["file"])
+    except Exception:  # noqa: BLE001 - can't keep it, so the whole build stops
+        return None
+    return entry
 
 
 def main(out_dir):
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     built = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
-    problems, warnings = [], []
+    problems, warnings, kept_tiers = [], [], []
 
     sources = {name: load_domain_list(name, path, problems) for name, path in DOMAIN_SOURCES.items()}
-    previous = previous_counts()
+    earlier = previous_manifest()
+    previous = previous_counts(earlier)
     ip_counts = {name: count_list(path, problems, 500) for name, path in IP_LISTS.items()}
     drop_count = count_spamhaus_drop(previous, warnings)
     addon_counts = {name: count_list(path, problems, 1000) for name, path in RECOMMENDED_ADDONS.items()}
@@ -283,12 +301,29 @@ def main(out_dir):
         per_part = math.ceil(count / parts)
         print(f"{tier}: {count} entries, {with_ips} with the IP lists, {parts} parts of up to {per_part}", flush=True)
 
+        tier_problems = []
         if per_part > MAX_ENTRIES_PER_PART:
-            problems.append(f"{tier}: {count} entries no longer fit in {parts} parts; raise its part count")
+            tier_problems.append(f"{tier}: {count} entries no longer fit in {parts} parts; raise its part count")
         if with_ips > TIER_BUDGET:
-            problems.append(f"{tier}: {with_ips} entries with the IP lists, over the {TIER_BUDGET} budget")
+            tier_problems.append(f"{tier}: {with_ips} entries with the IP lists, over the {TIER_BUDGET} budget")
         if tier in previous and count < previous[tier] * (1 - MAX_DROP):
-            problems.append(f"{tier}: {count} entries, down from {previous[tier]}")
+            tier_problems.append(f"{tier}: {count} entries, down from {previous[tier]}")
+        if tier_problems:
+            entry = keep_previous_tier(tier, earlier, outputs)
+            if entry is None:
+                problems.extend(tier_problems)
+                continue
+            kept_from = entry.get("kept_from", earlier.get("built"))
+            old_with_ips = entry["entries"] + ip_total
+            manifest["tiers"][tier] = {
+                **{k: v for k, v in entry.items() if k not in ("kept_from", "kept_because")},
+                "entries_with_ip_lists": old_with_ips,
+                "room_under_unifi_limit": UNIFI_LIMIT - old_with_ips,
+                "kept_from": kept_from,
+                "kept_because": tier_problems,
+            }
+            kept_tiers.append(f"{tier}: kept the version built {kept_from}, because " + "; ".join(tier_problems))
+            continue
         if not tier.startswith("strict") and with_ips + addon_total > UNIFI_LIMIT:
             warnings.append(
                 f"{tier}: with NSFW and Gambling Medium added, the gateway would hold "
@@ -332,6 +367,10 @@ def main(out_dir):
 
     for warning in warnings:
         print(f"::warning::{warning}", flush=True)
+    for kept in kept_tiers:
+        print(f"::error::{kept}", flush=True)
+    # Read by the workflow after publishing, so the run is reported as failed.
+    Path("kept-tiers.txt").write_text("".join(k + "\n" for k in kept_tiers), encoding="utf-8")
     if problems:
         print("Build stopped; nothing was published:", file=sys.stderr)
         for problem in problems:

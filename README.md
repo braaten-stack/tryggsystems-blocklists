@@ -21,7 +21,7 @@ Each part's address is `https://raw.githubusercontent.com/braaten-stack/tryggsys
 | Low-power with TLDs | The same, plus Most Abused TLDs | 3 | `low-power-tlds-1.txt` to `low-power-tlds-3.txt` |
 | Standard | Multi Normal, TIF Mini, Dynamic DNS, Encrypted DNS Bypass | 4 | `standard-1.txt` to `standard-4.txt` |
 | Standard with TLDs | The same, plus Most Abused TLDs | 3 | `standard-tlds-1.txt` to `standard-tlds-3.txt` |
-| Strict | Multi Pro++, TIF Medium, Dynamic DNS, Encrypted DNS Bypass, Most Abused TLDs, Badware Hoster | 4 | `strict-1.txt` to `strict-4.txt` |
+| Strict | Multi Pro++, TIF Mini, Dynamic DNS, Encrypted DNS Bypass, Most Abused TLDs, Badware Hoster | 4 | `strict-1.txt` to `strict-4.txt` |
 
 A gateway runs one tier, with every one of its parts. Running two tiers on one gateway would count the same domains twice.
 
@@ -77,12 +77,13 @@ It also shows the current size of each recommended list. Check the room left bef
 - [`build.py`](build.py) downloads the Hagezi lists, checks them, merges each tier, and splits it into parts.
 - A scheduled job ([`.github/workflows/build.yml`](.github/workflows/build.yml)) runs the build every six hours. It publishes the parts and the manifest to the [`lists`](https://github.com/braaten-stack/tryggsystems-blocklists/tree/lists) branch. That branch holds only the latest build, so the repository doesn't grow with every run.
 - **A tier's number of parts never changes on its own.** A gateway set up with every part keeps receiving the whole tier.
-- **The build stops rather than publish anything wrong,** and the last good build stays published, with GitHub reporting the failed run. It stops when:
+- **Nothing wrong is published.** The whole build stops, and the last good build stays published, when:
   - a download doesn't match the entry count in Hagezi's own header;
-  - a tier shrinks by more than half since the last build;
-  - a tier outgrows its parts, which means raising its part count in `build.py` and adding the new part on every gateway using it;
-  - a tier plus the IP lists passes 450,000 entries;
   - the IPv6 encrypted DNS list falls below 200 addresses, or shrinks by more than half.
+- **A tier that fails its checks keeps its last good version,** and the other tiers still update. The manifest marks it with `kept_from` and `kept_because`, and GitHub reports the run as failed. A tier fails when:
+  - it shrinks by more than half since the last build;
+  - it outgrows its parts, which means raising its part count in `build.py` and adding the new part on every gateway using it;
+  - it plus the IP lists passes 450,000 entries.
 - When a tier (other than Strict) plus NSFW and Gambling Medium would pass UniFi's limit, the run shows a warning.
 
 ## License
